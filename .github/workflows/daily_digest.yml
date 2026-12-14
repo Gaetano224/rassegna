@@ -1,0 +1,59 @@
+name: Rassegna Stampa Mattutina
+
+on:
+  schedule:
+    # Esecuzione ogni mattina alle 06:00 UTC
+    # (= 07:00 ora italiana solare / 08:00 ora legale).
+    # Puoi cambiare l'orario modificando l'espressione cron qui sotto.
+    - cron: "0 6 * * *"
+
+  # Permette di avviare la rassegna manualmente dalla tab "Actions" di GitHub
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Solo anteprima (non invia l'email, salva preview.html come artifact)"
+        type: boolean
+        default: false
+
+jobs:
+  send-digest:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Installa dipendenze
+        run: pip install -r requirements.txt
+
+      - name: Esegui rassegna stampa
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          # Variabili opzionali (Settings -> Secrets and variables -> Actions -> Variables)
+          AI_PROVIDER: ${{ vars.AI_PROVIDER || 'gemini' }}
+          AI_MODEL: ${{ vars.AI_MODEL || '' }}
+          AI_BASE_URL: ${{ vars.AI_BASE_URL || '' }}
+          LOOKBACK_HOURS: ${{ vars.LOOKBACK_HOURS || '24' }}
+          DIGEST_LANGUAGE: ${{ vars.DIGEST_LANGUAGE || 'Italiano' }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python -m src.main --dry-run
+          else
+            python -m src.main
+          fi
+
+      - name: Carica anteprima HTML (solo se dry_run)
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: rassegna-preview
+          path: output/preview.html

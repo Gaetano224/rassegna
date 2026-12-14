@@ -1,0 +1,50 @@
+# ============================================================
+# RASSEGNA STAMPA QUOTIDIANA - FONTI (AI NEL MONDO)
+# ============================================================
+# Importate da segnalibri_14_12_26.html (cartella "AI nel mondo").
+# - Puoi aggiungere o rimuovere link (uno per riga).
+# - Lo scraper rileva automaticamente eventuali feed RSS/Atom,
+#   altrimenti estrae le notizie direttamente dall'HTML.
+# ============================================================
+
+[USA & Global]
+https://techcrunch.com/category/artificial-intelligence/
+https://www.theverge.com/ai-artificial-intelligence
+https://www.technologyreview.com/
+https://www.bbc.com/technology
+https://www.theregister.com/
+https://www.cbc.ca/news/science
+
+[Italia]
+https://www.ai4business.it/
+https://www.wired.it/
+https://www.agendadigitale.eu/
+
+[Europa]
+https://siliconcanals.com/
+https://www.inside-it.ch/
+https://www.golem.de/
+https://www.heise.de/
+https://www.usine-digitale.fr/
+https://www.lemagit.fr/
+https://www.xataka.com/
+https://www.breakit.se/
+https://www.pb.pl/
+
+[Asia & Pacifico]
+https://ledge.ai/
+https://www.itmedia.co.jp/aiplus/
+https://zdnet.co.kr/
+https://www.aitimes.com/
+https://www.leiphone.com/
+https://www.qbitai.com/
+https://36kr.com/information/AI/
+https://www.ithome.com.tw/
+https://www.channelnewsasia.com/topic/artificial-intelligence
+https://e.vnexpress.net/
+https://analyticsindiamag.com/
+https://ia.acs.org.au/
+
+[Medio Oriente & America Latina]
+https://www.thenationalnews.com/
+https://startups.com.br/

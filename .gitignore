@@ -1,0 +1,12 @@
+# Ambiente Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Configurazione locale e segreti
+.env
+
+# Output locali di test
+output/
+*.html

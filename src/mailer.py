@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import html
+import logging
+import smtplib
+from datetime import datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from src.config import Config
+
+logger = logging.getLogger(__name__)
+
+ITALIAN_DAYS = [
+    "Lunedì",
+    "Martedì",
+    "Mercoledì",
+    "Giovedì",
+    "Venerdì",
+    "Sabato",
+    "Domenica",
+]
+ITALIAN_MONTHS = [
+    "",
+    "Gennaio",
+    "Febbraio",
+    "Marzo",
+    "Aprile",
+    "Maggio",
+    "Giugno",
+    "Luglio",
+    "Agosto",
+    "Settembre",
+    "Ottobre",
+    "Novembre",
+    "Dicembre",
+]
+
+
+def _format_italian_date(dt: datetime) -> str:
+    day_name = ITALIAN_DAYS[dt.weekday()]
+    month_name = ITALIAN_MONTHS[dt.month]
+    return f"{day_name} {dt.day} {month_name} {dt.year}"
+
+
+def render_email(
+    digest: dict[str, Any],
+    total_articles: int,
+    total_sources: int,
+    failed_sources: list[tuple[str, str]],
+) -> tuple[str, str, str]:
+    try:
+        now = datetime.now(ZoneInfo("Europe/Rome"))
+    except Exception:
+        now = datetime.now()
+
+    date_label = _format_italian_date(now)
+    headline = digest.get("headline") or "Rassegna delle ultime 24 ore"
+    executive_summary = digest.get("executive_summary") or ""
+    top_stories = digest.get("top_stories") or []
+    quick_briefs = digest.get("quick_briefs") or []
+
+    subject = f"Rassegna Stampa · {date_label} — {headline[:70]}"
+
+    # --- HTML ---
+    top_stories_html: list[str] = []
+    for story in top_stories:
+        cat = html.escape(str(story.get("category") or "Generale"))
+        title = html.escape(str(story.get("title") or ""))
+        summary = html.escape(str(story.get("summary") or ""))
+
+        sources_links = []
+        for src in story.get("sources") or []:
+            src_name = html.escape(str(src.get("name") or "Fonte"))
+            src_url = html.escape(str(src.get("url") or "#"), quote=True)
+            sources_links.append(
+                f'<a href="{src_url}" style="color:#2563eb;text-decoration:none;font-weight:500;">{src_name} ↗</a>'
+            )
+        sources_row = (
+            f'<div style="margin-top:8px;font-size:12px;color:#64748b;">Fonti: {" · ".join(sources_links)}</div>'
+            if sources_links
+            else ""
+        )
+
+        top_stories_html.append(
+            f"""
+            <div style="padding:18px 0;border-bottom:1px solid #e2e8f0;">
+              <span style="display:inline-block;background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding:3px 9px;border-radius:999px;margin-bottom:8px;">{cat}</span>
+              <h2 style="margin:4px 0 8px 0;font-size:18px;line-height:1.35;color:#0f172a;">{title}</h2>
+              <p style="margin:0;font-size:15px;line-height:1.6;color:#334155;">{summary}</p>
+              {sources_row}
+            </div>
+            """
+        )
+
+    quick_briefs_html: list[str] = []
+    for brief in quick_briefs:
+        cat = html.escape(str(brief.get("category") or "Altro"))
+        title = html.escape(str(brief.get("title") or ""))
+        summary = html.escape(str(brief.get("summary") or ""))
+        url = html.escape(str(brief.get("url") or "#"), quote=True)
+        quick_briefs_html.append(
+            f"""
+            <li style="margin-bottom:12px;font-size:14px;line-height:1.5;color:#334155;">
+              <span style="color:#64748b;font-weight:600;">[{cat}]</span>
+              <a href="{url}" style="color:#0f172a;font-weight:600;text-decoration:none;">{title}</a>
+              {f" — {summary}" if summary else ""}
+              <a href="{url}" style="color:#2563eb;text-decoration:none;font-size:12px;"> ↗</a>
+            </li>
+            """
+        )
+
+    briefs_section = (
+        f"""
+        <div style="margin-top:26px;">
+          <h3 style="margin:0 0 12px 0;font-size:15px;text-transform:uppercase;letter-spacing:0.6px;color:#475569;">In Breve</h3>
+          <ul style="margin:0;padding-left:18px;">
+            {"".join(quick_briefs_html)}
+          </ul>
+        </div>
+        """
+        if quick_briefs_html
+        else ""
+    )
+
+    failed_note = ""
+    if failed_sources:
+        failed_items = ", ".join(html.escape(url) for url, _ in failed_sources[:5])
+        failed_note = f'<p style="margin:6px 0 0 0;color:#b45309;">Fonti non raggiungibili oggi: {failed_items}</p>'
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="it">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <div style="max-width:680px;margin:24px auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#0f172a;color:#ffffff;padding:28px 32px;">
+      <div style="font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:#94a3b8;margin-bottom:6px;">Rassegna Stampa · {html.escape(date_label)}</div>
+      <h1 style="margin:0;font-size:24px;line-height:1.3;font-weight:700;">{html.escape(headline)}</h1>
+    </div>
+
+    <div style="padding:24px 32px;">
+      <div style="background:#f1f5f9;border-left:4px solid #2563eb;padding:14px 18px;border-radius:0 8px 8px 0;margin-bottom:18px;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#475569;margin-bottom:4px;">Il punto delle ultime 24 ore</div>
+        <p style="margin:0;font-size:15px;line-height:1.6;color:#1e293b;">{html.escape(executive_summary)}</p>
+      </div>
+
+      {"".join(top_stories_html)}
+      {briefs_section}
+    </div>
+
+    <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 32px;font-size:12px;color:#64748b;">
+      <p style="margin:0;">Analizzati <strong>{total_articles}</strong> articoli da <strong>{total_sources}</strong> fonti configurate in <code>links.txt</code>.</p>
+      {failed_note}
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    # --- Plain text fallback ---
+    text_lines = [
+        f"RASSEGNA STAMPA - {date_label}",
+        headline,
+        "=" * 60,
+        "",
+        executive_summary,
+        "",
+        "NOTIZIE PRINCIPALI",
+        "-" * 40,
+    ]
+    for story in top_stories:
+        text_lines.append(f"[{story.get('category', 'Generale')}] {story.get('title', '')}")
+        text_lines.append(story.get("summary", ""))
+        for src in story.get("sources") or []:
+            text_lines.append(f"  - {src.get('name', 'Fonte')}: {src.get('url', '')}")
+        text_lines.append("")
+
+    if quick_briefs:
+        text_lines.append("IN BREVE")
+        text_lines.append("-" * 40)
+        for brief in quick_briefs:
+            text_lines.append(
+                f"* [{brief.get('category', 'Altro')}] {brief.get('title', '')} - "
+                f"{brief.get('summary', '')} ({brief.get('url', '')})"
+            )
+
+    text_body = "\n".join(text_lines)
+    return subject, html_body, text_body
+
+
+def send_gmail(
+    config: Config,
+    subject: str,
+    html_body: str,
+    text_body: str,
+) -> None:
+    if not config.gmail_user or not config.gmail_app_password:
+        raise ValueError(
+            "GMAIL_USER e GMAIL_APP_PASSWORD sono obbligatori per inviare la mail."
+        )
+    if not config.email_to:
+        raise ValueError("EMAIL_TO non configurato: specifica almeno un destinatario.")
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = f"Rassegna Stampa <{config.gmail_user}>"
+    msg["To"] = ", ".join(config.email_to)
+
+    msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    # Rimuove eventuali spazi dalla App Password di Google (es. "abcd efgh ...")
+    app_password = config.gmail_app_password.replace(" ", "")
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
+        server.login(config.gmail_user, app_password)
+        server.sendmail(config.gmail_user, config.email_to, msg.as_string())
+
+    logger.info("Email inviata con successo a: %s", ", ".join(config.email_to))

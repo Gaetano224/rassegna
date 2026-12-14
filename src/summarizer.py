@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections import defaultdict
+from typing import Any
+
+import requests
+
+from src.config import Config
+from src.scraper import Article
+
+logger = logging.getLogger(__name__)
+
+MAX_ARTICLES_IN_PROMPT = 120
+AI_TIMEOUT = 90
+
+
+def _build_articles_payload(articles: list[Article]) -> str:
+    # Bilancia le categorie se ci sono moltissimi articoli
+    by_category: dict[str, list[Article]] = defaultdict(list)
+    for art in articles:
+        by_category[art.category].append(art)
+
+    selected: list[Article] = []
+    categories = list(by_category.keys())
+    per_cat_limit = max(10, MAX_ARTICLES_IN_PROMPT // max(1, len(categories)))
+    for cat in categories:
+        selected.extend(by_category[cat][:per_cat_limit])
+    selected = selected[:MAX_ARTICLES_IN_PROMPT]
+
+    lines: list[str] = []
+    for idx, art in enumerate(selected, start=1):
+        date_str = (
+            art.published_at.strftime("%Y-%m-%d %H:%M UTC")
+            if art.published_at
+            else "recente"
+        )
+        lines.append(
+            f"[{idx}] Categoria: {art.category} | Fonte: {art.source_name} | Data: {date_str}\n"
+            f"Titolo: {art.title}\n"
+            f"URL: {art.url}\n"
+            f"Estratto: {art.summary or '(nessun estratto)'}"
+        )
+    return "\n\n".join(lines)
+
+
+def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
+    system_prompt = (
+        f"Sei un caporedattore esperto che prepara una rassegna stampa mattutina in {config.digest_language}. "
+        "Il tuo compito è filtrare il rumore e selezionare SOLO gli eventi davvero rilevanti delle ultime "
+        f"{config.lookback_hours} ore basandoti esclusivamente sugli articoli forniti.\n"
+        "Regole fondamentali:\n"
+        "1. Non inventare mai notizie, dati o URL: usa solo fatti e URL presenti negli articoli forniti.\n"
+        "2. Se più fonti parlano dello stesso evento, uniscile in un'unica notizia citando tutte le fonti pertinenti.\n"
+        "3. Scrivi in modo chiaro, asciutto, oggettivo e informativo.\n"
+        "4. Rispondi ESCLUSIVAMENTE con un oggetto JSON valido (senza testo prima o dopo)."
+    )
+
+    articles_text = _build_articles_payload(articles)
+    user_prompt = (
+        f"Ecco le notizie raccolte nelle ultime {config.lookback_hours} ore dalle fonti scelte dall'utente.\n"
+        "Restituisci un JSON con questa struttura esatta:\n"
+        "{\n"
+        '  "headline": "Titolo sintetico che riassume il tema principale della giornata",\n'
+        '  "executive_summary": "Sintesi in 2-3 frasi di ciò che ha dominato le ultime 24 ore.",\n'
+        '  "top_stories": [\n'
+        "    {\n"
+        '      "title": "Titolo chiaro e diretto",\n'
+        '      "category": "Categoria (es. Mondo, Italia, Tecnologia & AI)",\n'
+        '      "summary": "Riassunto di 2-4 frasi con i fatti chiave e perché è rilevante.",\n'
+        '      "sources": [{"name": "Nome fonte", "url": "https://..."}]\n'
+        "    }\n"
+        "  ],\n"
+        '  "quick_briefs": [\n'
+        "    {\n"
+        '      "title": "Notizia secondaria ma utile da sapere",\n'
+        '      "category": "Categoria",\n'
+        '      "summary": "Una frase breve.",\n'
+        '      "url": "https://..."\n'
+        "    }\n"
+        "  ]\n"
+        "}\n\n"
+        "Seleziona tra 5 e 8 'top_stories' (le più importanti in assoluto) e tra 4 e 8 'quick_briefs'.\n\n"
+        f"ARTICOLI RACCOLTI:\n{articles_text}"
+    )
+    return system_prompt, user_prompt
+
+
+def _extract_json(raw_text: str) -> dict[str, Any]:
+    text = raw_text.strip()
+    # Rimuove eventuali blocchi markdown ```json ... ```
+    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    if fence_match:
+        text = fence_match.group(1)
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            text = text[start : end + 1]
+    return json.loads(text)
+
+
+def _call_gemini(system_prompt: str, user_prompt: str, config: Config) -> str:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{config.ai_model}:generateContent"
+    )
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {
+            "temperature": 0.3,
+            "responseMimeType": "application/json",
+        },
+    }
+    resp = requests.post(
+        url,
+        params={"key": config.ai_api_key},
+        json=payload,
+        timeout=AI_TIMEOUT,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def _call_openai_like(
+    base_url: str, system_prompt: str, user_prompt: str, config: Config
+) -> str:
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {config.ai_api_key}",
+        "Content-Type": "application/json",
+    }
+    payload: dict[str, Any] = {
+        "model": config.ai_model,
+        "temperature": 0.3,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "response_format": {"type": "json_object"},
+    }
+    resp = requests.post(url, headers=headers, json=payload, timeout=AI_TIMEOUT)
+    if resp.status_code == 400 and "response_format" in resp.text:
+        # Alcuni provider OpenAI-compatible non supportano response_format
+        payload.pop("response_format", None)
+        resp = requests.post(url, headers=headers, json=payload, timeout=AI_TIMEOUT)
+    resp.raise_for_status()
+    data = resp.json()
+    return data["choices"][0]["message"]["content"]
+
+
+def _call_anthropic(system_prompt: str, user_prompt: str, config: Config) -> str:
+    url = "https://api.anthropic.com/v1/messages"
+    headers = {
+        "x-api-key": config.ai_api_key,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": config.ai_model,
+        "max_tokens": 4096,
+        "temperature": 0.3,
+        "system": system_prompt,
+        "messages": [{"role": "user", "content": user_prompt}],
+    }
+    resp = requests.post(url, headers=headers, json=payload, timeout=AI_TIMEOUT)
+    resp.raise_for_status()
+    data = resp.json()
+    return data["content"][0]["text"]
+
+
+def _fallback_digest(articles: list[Article], note: str = "") -> dict[str, Any]:
+    top_stories = []
+    for art in articles[:10]:
+        top_stories.append(
+            {
+                "title": art.title,
+                "category": art.category,
+                "summary": art.summary or "Apri il link per leggere l'articolo completo.",
+                "sources": [{"name": art.source_name, "url": art.url}],
+            }
+        )
+
+    quick_briefs = []
+    for art in articles[10:20]:
+        quick_briefs.append(
+            {
+                "title": art.title,
+                "category": art.category,
+                "summary": art.summary[:160] if art.summary else art.source_name,
+                "url": art.url,
+            }
+        )
+
+    summary_text = (
+        f"Ecco le notizie più recenti raccolte dalle tue fonti ({len(articles)} articoli trovati)."
+    )
+    if note:
+        summary_text = f"{summary_text} {note}"
+
+    return {
+        "headline": "Rassegna delle ultime 24 ore",
+        "executive_summary": summary_text,
+        "top_stories": top_stories,
+        "quick_briefs": quick_briefs,
+        "ai_used": False,
+    }
+
+
+def summarize_articles(
+    articles: list[Article],
+    config: Config,
+    force_no_ai: bool = False,
+) -> dict[str, Any]:
+    if not articles:
+        return {
+            "headline": "Nessuna nuova notizia rilevata",
+            "executive_summary": (
+                f"Nelle ultime {config.lookback_hours} ore non sono stati trovati "
+                "nuovi articoli dalle fonti configurate in links.txt."
+            ),
+            "top_stories": [],
+            "quick_briefs": [],
+            "ai_used": False,
+        }
+
+    if force_no_ai or config.ai_provider == "none" or not config.ai_api_key:
+        reason = (
+            ""
+            if (force_no_ai or config.ai_provider == "none")
+            else "(AI_API_KEY non configurata: mostrato elenco diretto senza sintesi AI.)"
+        )
+        return _fallback_digest(articles, note=reason)
+
+    system_prompt, user_prompt = _build_prompt(articles, config)
+
+    try:
+        if config.ai_provider == "gemini":
+            raw = _call_gemini(system_prompt, user_prompt, config)
+        elif config.ai_provider == "openai":
+            raw = _call_openai_like(
+                "https://api.openai.com/v1", system_prompt, user_prompt, config
+            )
+        elif config.ai_provider == "anthropic":
+            raw = _call_anthropic(system_prompt, user_prompt, config)
+        elif config.ai_provider == "openai_compatible":
+            if not config.ai_base_url:
+                raise ValueError(
+                    "AI_BASE_URL è obbligatorio quando AI_PROVIDER=openai_compatible."
+                )
+            raw = _call_openai_like(
+                config.ai_base_url, system_prompt, user_prompt, config
+            )
+        else:
+            raise ValueError(f"AI_PROVIDER non supportato: {config.ai_provider}")
+
+        digest = _extract_json(raw)
+        digest.setdefault("headline", "Rassegna delle ultime 24 ore")
+        digest.setdefault("executive_summary", "")
+        digest.setdefault("top_stories", [])
+        digest.setdefault("quick_briefs", [])
+        digest["ai_used"] = True
+        logger.info(
+            "Sintesi AI completata (%s / %s): %d top stories, %d in breve",
+            config.ai_provider,
+            config.ai_model,
+            len(digest["top_stories"]),
+            len(digest["quick_briefs"]),
+        )
+        return digest
+
+    except Exception as exc:
+        logger.error("Errore durante la sintesi AI (%s): %s", config.ai_provider, exc)
+        return _fallback_digest(
+            articles,
+            note=f"(Sintesi AI non riuscita: {exc}. Mostrato elenco diretto.)",
+        )
