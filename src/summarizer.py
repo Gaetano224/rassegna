@@ -13,7 +13,7 @@ from src.scraper import Article
 
 logger = logging.getLogger(__name__)
 
-MAX_ARTICLES_IN_PROMPT = 120
+MAX_ARTICLES_IN_PROMPT = 80
 AI_TIMEOUT = 90
 
 
@@ -120,27 +120,59 @@ def _extract_json(raw_text: str) -> dict[str, Any]:
 
 
 def _call_gemini(system_prompt: str, user_prompt: str, config: Config) -> str:
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{config.ai_model}:generateContent"
-    )
+    candidate_models: list[str] = []
+    for m in (config.ai_model, "gemini-2.5-flash", "gemini-2.0-flash"):
+        if m and m not in candidate_models:
+            candidate_models.append(m)
+
+    headers = {
+        "x-goog-api-key": config.ai_api_key,
+        "Content-Type": "application/json",
+    }
     payload = {
-        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {
             "temperature": 0.3,
+            "maxOutputTokens": 8192,
             "responseMimeType": "application/json",
         },
     }
-    resp = requests.post(
-        url,
-        params={"key": config.ai_api_key},
-        json=payload,
-        timeout=AI_TIMEOUT,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+    last_error = ""
+    for model_name in candidate_models:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_name}:generateContent"
+        )
+        resp = requests.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=AI_TIMEOUT,
+        )
+        if resp.status_code in (404, 503):
+            last_error = f"HTTP {resp.status_code} su {model_name}: {resp.text[:250]}"
+            logger.warning("Modello %s non disponibile (%s), provo fallback...", model_name, resp.status_code)
+            continue
+        if not resp.ok:
+            raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:300]}")
+
+        data = resp.json()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise RuntimeError(f"Gemini non ha restituito candidati: {str(data)[:300]}")
+        parts = candidates[0].get("content", {}).get("parts") or []
+        text_chunks = [
+            p["text"]
+            for p in parts
+            if isinstance(p, dict) and "text" in p and not p.get("thought")
+        ]
+        if not text_chunks:
+            raise RuntimeError(f"Risposta Gemini vuota: {str(data)[:300]}")
+        return "\n".join(text_chunks)
+
+    raise RuntimeError(last_error or "Nessun modello Gemini disponibile.")
 
 
 def _call_openai_like(
