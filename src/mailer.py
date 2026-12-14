@@ -60,6 +60,7 @@ def render_email(
     headline = digest.get("headline") or "Rassegna delle ultime 24 ore"
     executive_summary = digest.get("executive_summary") or ""
     top_stories = digest.get("top_stories") or []
+    research_developments = digest.get("research_developments") or []
     quick_briefs = digest.get("quick_briefs") or []
 
     subject = f"Rassegna Stampa · {date_label} — {headline[:70]}"
@@ -94,6 +95,55 @@ def render_email(
             </div>
             """
         )
+
+    research_cards_html: list[str] = []
+    for item in research_developments:
+        topic = html.escape(str(item.get("topic") or "Ricerca"))
+        title = html.escape(str(item.get("title") or ""))
+        summary = html.escape(str(item.get("summary") or ""))
+        why_it_matters = html.escape(str(item.get("why_it_matters") or ""))
+
+        sources_links = []
+        for src in item.get("sources") or []:
+            src_name = html.escape(str(src.get("name") or "Fonte"))
+            src_url = html.escape(str(src.get("url") or "#"), quote=True)
+            sources_links.append(
+                f'<a href="{src_url}" style="color:#4f46e5;text-decoration:none;font-weight:500;">{src_name} ↗</a>'
+            )
+        sources_row = (
+            f'<div style="margin-top:8px;font-size:12px;color:#64748b;">Fonti: {" · ".join(sources_links)}</div>'
+            if sources_links
+            else ""
+        )
+        impact_row = (
+            f'<p style="margin:8px 0 0 0;font-size:13px;line-height:1.5;color:#3730a3;background:#eef2ff;padding:8px 12px;border-radius:6px;"><strong>Perché conta:</strong> {why_it_matters}</p>'
+            if why_it_matters
+            else ""
+        )
+
+        research_cards_html.append(
+            f"""
+            <div style="background:#ffffff;border:1px solid #e0e7ff;border-radius:8px;padding:16px;margin-bottom:12px;">
+              <span style="display:inline-block;background:#eef2ff;color:#4338ca;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding:3px 9px;border-radius:999px;margin-bottom:8px;">{topic}</span>
+              <h3 style="margin:2px 0 8px 0;font-size:16px;line-height:1.35;color:#1e1b4b;">{title}</h3>
+              <p style="margin:0;font-size:14px;line-height:1.6;color:#334155;">{summary}</p>
+              {impact_row}
+              {sources_row}
+            </div>
+            """
+        )
+
+    research_section = (
+        f"""
+        <div style="margin-top:28px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:20px;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;color:#4f46e5;margin-bottom:4px;">Focus Scientifico &amp; Tecnico</div>
+          <h2 style="margin:0 0 14px 0;font-size:19px;color:#1e1b4b;">Nuovi Sviluppi di Ricerca</h2>
+          {"".join(research_cards_html)}
+        </div>
+        """
+        if research_cards_html
+        else ""
+    )
 
     quick_briefs_html: list[str] = []
     for brief in quick_briefs:
@@ -147,6 +197,7 @@ def render_email(
       </div>
 
       {"".join(top_stories_html)}
+      {research_section}
       {briefs_section}
     </div>
 
@@ -176,6 +227,18 @@ def render_email(
         for src in story.get("sources") or []:
             text_lines.append(f"  - {src.get('name', 'Fonte')}: {src.get('url', '')}")
         text_lines.append("")
+
+    if research_developments:
+        text_lines.append("NUOVI SVILUPPI DI RICERCA")
+        text_lines.append("-" * 40)
+        for item in research_developments:
+            text_lines.append(f"[{item.get('topic', 'Ricerca')}] {item.get('title', '')}")
+            text_lines.append(item.get("summary", ""))
+            if item.get("why_it_matters"):
+                text_lines.append(f"  Perché conta: {item.get('why_it_matters')}")
+            for src in item.get("sources") or []:
+                text_lines.append(f"  - {src.get('name', 'Fonte')}: {src.get('url', '')}")
+            text_lines.append("")
 
     if quick_briefs:
         text_lines.append("IN BREVE")

@@ -48,41 +48,58 @@ def _build_articles_payload(articles: list[Article]) -> str:
 
 def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
     system_prompt = (
-        f"Sei un caporedattore esperto che prepara una rassegna stampa mattutina in {config.digest_language}. "
+        f"Sei un caporedattore esperto che prepara una rassegna stampa mattutina ESCLUSIVAMENTE in {config.digest_language}. "
+        "Anche se le fonti originali sono in inglese, cinese, giapponese, coreano, tedesco, francese, spagnolo o altre lingue, "
+        f"devi tradurre e scrivere OGNI titolo, riassunto, nota e categoria in {config.digest_language} naturale e scorrevole.\n"
         "Il tuo compito è filtrare il rumore e selezionare SOLO gli eventi davvero rilevanti delle ultime "
-        f"{config.lookback_hours} ore basandoti esclusivamente sugli articoli forniti.\n"
+        f"{config.lookback_hours} ore basandoti esclusivamente sugli articoli forniti, dedicando particolare attenzione "
+        "ai nuovi sviluppi di ricerca scientifica e tecnologica.\n"
         "Regole fondamentali:\n"
         "1. Non inventare mai notizie, dati o URL: usa solo fatti e URL presenti negli articoli forniti.\n"
         "2. Se più fonti parlano dello stesso evento, uniscile in un'unica notizia citando tutte le fonti pertinenti.\n"
-        "3. Scrivi in modo chiaro, asciutto, oggettivo e informativo.\n"
-        "4. Rispondi ESCLUSIVAMENTE con un oggetto JSON valido (senza testo prima o dopo)."
+        "3. Scrivi tutto in italiano chiaro, asciutto, oggettivo e informativo.\n"
+        "4. Non ripetere la stessa notizia sia in 'top_stories' sia in 'research_developments': metti le novità di ricerca, "
+        "paper, nuovi modelli, benchmark, architetture, robotica e scoperte scientifiche nella sezione dedicata 'research_developments'.\n"
+        "5. Rispondi ESCLUSIVAMENTE con un oggetto JSON valido (senza testo prima o dopo)."
     )
 
     articles_text = _build_articles_payload(articles)
     user_prompt = (
         f"Ecco le notizie raccolte nelle ultime {config.lookback_hours} ore dalle fonti scelte dall'utente.\n"
-        "Restituisci un JSON con questa struttura esatta:\n"
+        f"Scrivi TUTTO in {config.digest_language} e restituisci un JSON con questa struttura esatta:\n"
         "{\n"
-        '  "headline": "Titolo sintetico che riassume il tema principale della giornata",\n'
-        '  "executive_summary": "Sintesi in 2-3 frasi di ciò che ha dominato le ultime 24 ore.",\n'
+        '  "headline": "Titolo sintetico in italiano che riassume il tema principale della giornata",\n'
+        '  "executive_summary": "Sintesi in 2-3 frasi in italiano di ciò che ha dominato le ultime 24 ore.",\n'
         '  "top_stories": [\n'
         "    {\n"
-        '      "title": "Titolo chiaro e diretto",\n'
-        '      "category": "Categoria (es. Mondo, Italia, Tecnologia & AI)",\n'
-        '      "summary": "Riassunto di 2-4 frasi con i fatti chiave e perché è rilevante.",\n'
+        '      "title": "Titolo chiaro e diretto in italiano",\n'
+        '      "category": "Categoria in italiano (es. USA & Global, Europa, Italia, Asia, Mercato & Industria)",\n'
+        '      "summary": "Riassunto in italiano di 2-4 frasi con i fatti chiave e perché è rilevante.",\n'
+        '      "sources": [{"name": "Nome fonte", "url": "https://..."}]\n'
+        "    }\n"
+        "  ],\n"
+        '  "research_developments": [\n'
+        "    {\n"
+        '      "title": "Titolo in italiano del nuovo sviluppo di ricerca",\n'
+        '      "topic": "Ambito specifico (es. Nuovi Modelli, Ragionamento, Open Source, Robotica, Scienza & Biotech, Sicurezza AI, Hardware)",\n'
+        '      "summary": "Spiegazione chiara in italiano di 2-4 frasi su cosa è stato scoperto, rilasciato o dimostrato.",\n'
+        '      "why_it_matters": "Una frase concisa sul perché questo avanzamento è significativo per il settore.",\n'
         '      "sources": [{"name": "Nome fonte", "url": "https://..."}]\n'
         "    }\n"
         "  ],\n"
         '  "quick_briefs": [\n'
         "    {\n"
-        '      "title": "Notizia secondaria ma utile da sapere",\n'
-        '      "category": "Categoria",\n'
-        '      "summary": "Una frase breve.",\n'
+        '      "title": "Notizia secondaria in italiano ma utile da sapere",\n'
+        '      "category": "Categoria in italiano",\n'
+        '      "summary": "Una frase breve in italiano.",\n'
         '      "url": "https://..."\n'
         "    }\n"
         "  ]\n"
         "}\n\n"
-        "Seleziona tra 5 e 8 'top_stories' (le più importanti in assoluto) e tra 4 e 8 'quick_briefs'.\n\n"
+        "Linee guida sulle quantità:\n"
+        "- 'top_stories': tra 4 e 7 notizie principali (business, policy, geopolitica tech, grandi annunci di mercato).\n"
+        "- 'research_developments': tra 3 e 6 sviluppi di ricerca (nuovi modelli, paper, benchmark, rilascio pesi open-source, agenti, robotica, AI per la scienza). Se oggi ci sono meno notizie di ricerca, includi solo quelle reali senza inventare.\n"
+        "- 'quick_briefs': tra 4 e 8 notizie brevi aggiuntive.\n\n"
         f"ARTICOLI RACCOLTI:\n{articles_text}"
     )
     return system_prompt, user_prompt
@@ -206,6 +223,7 @@ def _fallback_digest(articles: list[Article], note: str = "") -> dict[str, Any]:
         "headline": "Rassegna delle ultime 24 ore",
         "executive_summary": summary_text,
         "top_stories": top_stories,
+        "research_developments": [],
         "quick_briefs": quick_briefs,
         "ai_used": False,
     }
@@ -224,6 +242,7 @@ def summarize_articles(
                 "nuovi articoli dalle fonti configurate in links.txt."
             ),
             "top_stories": [],
+            "research_developments": [],
             "quick_briefs": [],
             "ai_used": False,
         }
@@ -262,13 +281,15 @@ def summarize_articles(
         digest.setdefault("headline", "Rassegna delle ultime 24 ore")
         digest.setdefault("executive_summary", "")
         digest.setdefault("top_stories", [])
+        digest.setdefault("research_developments", [])
         digest.setdefault("quick_briefs", [])
         digest["ai_used"] = True
         logger.info(
-            "Sintesi AI completata (%s / %s): %d top stories, %d in breve",
+            "Sintesi AI completata (%s / %s): %d top stories, %d ricerca, %d in breve",
             config.ai_provider,
             config.ai_model,
             len(digest["top_stories"]),
+            len(digest["research_developments"]),
             len(digest["quick_briefs"]),
         )
         return digest
