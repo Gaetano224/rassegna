@@ -16,6 +16,118 @@ logger = logging.getLogger(__name__)
 MAX_ARTICLES_IN_PROMPT = 80
 AI_TIMEOUT = 90
 
+DIGEST_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "headline": {"type": "string"},
+        "executive_summary": {"type": "string"},
+        "top_stories": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "category": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "url": {"type": "string"},
+                            },
+                            "required": ["name", "url"],
+                        },
+                    },
+                },
+                "required": ["title", "category", "summary", "sources"],
+            },
+        },
+        "research_developments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "topic": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "why_it_matters": {"type": "string"},
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "url": {"type": "string"},
+                            },
+                            "required": ["name", "url"],
+                        },
+                    },
+                },
+                "required": [
+                    "title",
+                    "topic",
+                    "summary",
+                    "why_it_matters",
+                    "sources",
+                ],
+            },
+        },
+        "open_source_models": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "organization": {"type": "string"},
+                    "details": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "url": {"type": "string"},
+                            },
+                            "required": ["name", "url"],
+                        },
+                    },
+                },
+                "required": [
+                    "name",
+                    "organization",
+                    "details",
+                    "summary",
+                    "sources",
+                ],
+            },
+        },
+        "quick_briefs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "category": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "url": {"type": "string"},
+                },
+                "required": ["title", "category", "summary", "url"],
+            },
+        },
+    },
+    "required": [
+        "headline",
+        "executive_summary",
+        "top_stories",
+        "research_developments",
+        "open_source_models",
+        "quick_briefs",
+    ],
+}
+
 
 def _build_articles_payload(articles: list[Article]) -> str:
     # Bilancia le categorie se ci sono moltissimi articoli
@@ -53,13 +165,15 @@ def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
         f"devi tradurre e scrivere OGNI titolo, riassunto, nota e categoria in {config.digest_language} naturale e scorrevole.\n"
         "Il tuo compito è filtrare il rumore e selezionare SOLO gli eventi davvero rilevanti delle ultime "
         f"{config.lookback_hours} ore basandoti esclusivamente sugli articoli forniti, dedicando particolare attenzione "
-        "ai nuovi sviluppi di ricerca scientifica e tecnologica.\n"
+        "ai nuovi sviluppi di ricerca scientifica e tecnologica e ai nuovi modelli open source / open weights.\n"
         "Regole fondamentali:\n"
-        "1. Non inventare mai notizie, dati o URL: usa solo fatti e URL presenti negli articoli forniti.\n"
+        "1. Non inventare mai notizie, dati, specifiche tecniche o URL: usa solo fatti e URL presenti negli articoli forniti.\n"
         "2. Se più fonti parlano dello stesso evento, uniscile in un'unica notizia citando tutte le fonti pertinenti.\n"
         "3. Scrivi tutto in italiano chiaro, asciutto, oggettivo e informativo.\n"
-        "4. Non ripetere la stessa notizia sia in 'top_stories' sia in 'research_developments': metti le novità di ricerca, "
-        "paper, nuovi modelli, benchmark, architetture, robotica e scoperte scientifiche nella sezione dedicata 'research_developments'.\n"
+        "4. Non ripetere la stessa notizia tra 'top_stories', 'research_developments' e 'open_source_models': "
+        "metti i rilasci di nuovi modelli AI open source / open weights (LLM, visione, audio, video, coding, OCR, embedding, "
+        "checkpoint pubblici su Hugging Face, GitHub o Ollama) nella sezione dedicata 'open_source_models'; "
+        "metti paper, benchmark, architetture, robotica, scoperte scientifiche e modelli proprietari nella sezione 'research_developments'.\n"
         "5. Rispondi ESCLUSIVAMENTE con un oggetto JSON valido (senza testo prima o dopo)."
     )
 
@@ -81,9 +195,18 @@ def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
         '  "research_developments": [\n'
         "    {\n"
         '      "title": "Titolo in italiano del nuovo sviluppo di ricerca",\n'
-        '      "topic": "Ambito specifico (es. Nuovi Modelli, Ragionamento, Open Source, Robotica, Scienza & Biotech, Sicurezza AI, Hardware)",\n'
+        '      "topic": "Ambito specifico (es. Nuovi Modelli, Ragionamento, Robotica, Scienza & Biotech, Sicurezza AI, Hardware)",\n'
         '      "summary": "Spiegazione chiara in italiano di 2-4 frasi su cosa è stato scoperto, rilasciato o dimostrato.",\n'
         '      "why_it_matters": "Una frase concisa sul perché questo avanzamento è significativo per il settore.",\n'
+        '      "sources": [{"name": "Nome fonte", "url": "https://..."}]\n'
+        "    }\n"
+        "  ],\n"
+        '  "open_source_models": [\n'
+        "    {\n"
+        '      "name": "Nome del modello open source / open weights rilasciato",\n'
+        '      "organization": "Azienda, laboratorio o community che lo ha rilasciato",\n'
+        '      "details": "Dettagli chiave SOLO se presenti nelle fonti (es. parametri, licenza, modalità/tipo: LLM, Vision, Coding, Audio, ecc.; stringa vuota se non specificati)",\n'
+        '      "summary": "Descrizione chiara in italiano di 2-3 frasi sulle capacità, novità e casi d\'uso del modello.",\n'
         '      "sources": [{"name": "Nome fonte", "url": "https://..."}]\n'
         "    }\n"
         "  ],\n"
@@ -98,7 +221,8 @@ def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
         "}\n\n"
         "Linee guida sulle quantità:\n"
         "- 'top_stories': tra 4 e 7 notizie principali (business, policy, geopolitica tech, grandi annunci di mercato).\n"
-        "- 'research_developments': tra 3 e 6 sviluppi di ricerca (nuovi modelli, paper, benchmark, rilascio pesi open-source, agenti, robotica, AI per la scienza). Se oggi ci sono meno notizie di ricerca, includi solo quelle reali senza inventare.\n"
+        "- 'research_developments': tra 3 e 6 sviluppi di ricerca (nuovi modelli proprietari, paper, benchmark, agenti, robotica, AI per la scienza). Se oggi ci sono meno notizie di ricerca, includi solo quelle reali senza inventare.\n"
+        "- 'open_source_models': tutti i nuovi rilasci rilevanti di modelli open source / open weights (fino a 6) presenti negli articoli raccolti. Se nelle fonti di oggi non c'è nessun nuovo modello open source, restituisci una lista vuota [] senza inventare nulla.\n"
         "- 'quick_briefs': tra 4 e 8 notizie brevi aggiuntive.\n\n"
         f"ARTICOLI RACCOLTI:\n{articles_text}"
     )
@@ -149,7 +273,7 @@ def _call_gemini(system_prompt: str, user_prompt: str, config: Config) -> str:
             url,
             headers=headers,
             json=payload,
-            timeout=AI_TIMEOUT,
+            timeout=config.ai_timeout,
         )
         if resp.status_code in (404, 503):
             last_error = f"HTTP {resp.status_code} su {model_name}: {resp.text[:250]}"
@@ -179,10 +303,9 @@ def _call_openai_like(
     base_url: str, system_prompt: str, user_prompt: str, config: Config
 ) -> str:
     url = f"{base_url.rstrip('/')}/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {config.ai_api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Content-Type": "application/json"}
+    if config.ai_api_key:
+        headers["Authorization"] = f"Bearer {config.ai_api_key}"
     payload: dict[str, Any] = {
         "model": config.ai_model,
         "temperature": 0.3,
@@ -192,14 +315,118 @@ def _call_openai_like(
         ],
         "response_format": {"type": "json_object"},
     }
-    resp = requests.post(url, headers=headers, json=payload, timeout=AI_TIMEOUT)
+    resp = requests.post(
+        url, headers=headers, json=payload, timeout=config.ai_timeout
+    )
     if resp.status_code == 400 and "response_format" in resp.text:
         # Alcuni provider OpenAI-compatible non supportano response_format
         payload.pop("response_format", None)
-        resp = requests.post(url, headers=headers, json=payload, timeout=AI_TIMEOUT)
+        resp = requests.post(
+            url, headers=headers, json=payload, timeout=config.ai_timeout
+        )
     resp.raise_for_status()
     data = resp.json()
     return data["choices"][0]["message"]["content"]
+
+
+def _normalize_ollama_base_url(base_url: str) -> str:
+    clean = (base_url or "http://127.0.0.1:11434").strip().rstrip("/")
+    for suffix in ("/api/chat", "/api/generate", "/api", "/v1"):
+        if clean.endswith(suffix):
+            clean = clean[: -len(suffix)].rstrip("/")
+            break
+    return clean or "http://127.0.0.1:11434"
+
+
+def _call_ollama(system_prompt: str, user_prompt: str, config: Config) -> str:
+    base_url = _normalize_ollama_base_url(config.ai_base_url)
+    url = f"{base_url}/api/chat"
+    headers = {"Content-Type": "application/json"}
+    if config.ai_api_key:
+        headers["Authorization"] = f"Bearer {config.ai_api_key}"
+
+    payload: dict[str, Any] = {
+        "model": config.ai_model,
+        "stream": False,
+        "format": DIGEST_JSON_SCHEMA,
+        "options": {
+            "temperature": 0.3,
+            "num_ctx": config.ollama_num_ctx,
+        },
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    if config.ollama_think is not None:
+        payload["think"] = config.ollama_think
+    if config.ollama_keep_alive:
+        payload["keep_alive"] = config.ollama_keep_alive
+
+    logger.info(
+        "Invio richiesta a Ollama (%s, modello=%s, num_ctx=%d, think=%s)...",
+        base_url,
+        config.ai_model,
+        config.ollama_num_ctx,
+        "default" if config.ollama_think is None else config.ollama_think,
+    )
+
+    try:
+        resp = requests.post(
+            url, headers=headers, json=payload, timeout=config.ai_timeout
+        )
+    except requests.ConnectionError as exc:
+        raise RuntimeError(
+            f"Impossibile contattare Ollama su {base_url}. "
+            "Verifica che il servizio Ollama sia attivo."
+        ) from exc
+
+    if resp.status_code == 400:
+        err_lower = resp.text.lower()
+        retried = False
+        if "think" in payload and "think" in err_lower:
+            logger.warning(
+                "Il modello %s non supporta il parametro 'think', riprovo senza.",
+                config.ai_model,
+            )
+            payload.pop("think", None)
+            retried = True
+        if isinstance(payload.get("format"), dict) and "format" in err_lower:
+            logger.warning(
+                "Schema JSON non supportato da Ollama, riprovo con format='json'."
+            )
+            payload["format"] = "json"
+            retried = True
+        if retried:
+            resp = requests.post(
+                url, headers=headers, json=payload, timeout=config.ai_timeout
+            )
+
+    if resp.status_code == 404:
+        raise RuntimeError(
+            f"Modello Ollama '{config.ai_model}' non trovato su {base_url}. "
+            f"Scaricalo con: ollama pull {config.ai_model}"
+        )
+    if not resp.ok:
+        raise RuntimeError(f"Ollama HTTP {resp.status_code}: {resp.text[:300]}")
+
+    data = resp.json()
+    content = (data.get("message") or {}).get("content") or ""
+    if not content.strip():
+        raise RuntimeError(f"Risposta Ollama vuota: {str(data)[:300]}")
+
+    total_sec = (data.get("total_duration") or 0) / 1e9
+    prompt_tokens = data.get("prompt_eval_count") or 0
+    eval_tokens = data.get("eval_count") or 0
+    if total_sec > 0:
+        logger.info(
+            "Risposta Ollama ricevuta in %.1fs (prompt=%d tok, output=%d tok)",
+            total_sec,
+            prompt_tokens,
+            eval_tokens,
+        )
+
+    return content
 
 
 def _call_anthropic(system_prompt: str, user_prompt: str, config: Config) -> str:
@@ -216,7 +443,9 @@ def _call_anthropic(system_prompt: str, user_prompt: str, config: Config) -> str
         "system": system_prompt,
         "messages": [{"role": "user", "content": user_prompt}],
     }
-    resp = requests.post(url, headers=headers, json=payload, timeout=AI_TIMEOUT)
+    resp = requests.post(
+        url, headers=headers, json=payload, timeout=config.ai_timeout
+    )
     resp.raise_for_status()
     data = resp.json()
     return data["content"][0]["text"]
@@ -256,6 +485,7 @@ def _fallback_digest(articles: list[Article], note: str = "") -> dict[str, Any]:
         "executive_summary": summary_text,
         "top_stories": top_stories,
         "research_developments": [],
+        "open_source_models": [],
         "quick_briefs": quick_briefs,
         "ai_used": False,
     }
@@ -275,11 +505,13 @@ def summarize_articles(
             ),
             "top_stories": [],
             "research_developments": [],
+            "open_source_models": [],
             "quick_briefs": [],
             "ai_used": False,
         }
 
-    if force_no_ai or config.ai_provider == "none" or not config.ai_api_key:
+    requires_api_key = config.ai_provider not in ("none", "ollama")
+    if force_no_ai or config.ai_provider == "none" or (requires_api_key and not config.ai_api_key):
         reason = (
             ""
             if (force_no_ai or config.ai_provider == "none")
@@ -292,6 +524,8 @@ def summarize_articles(
     try:
         if config.ai_provider == "gemini":
             raw = _call_gemini(system_prompt, user_prompt, config)
+        elif config.ai_provider == "ollama":
+            raw = _call_ollama(system_prompt, user_prompt, config)
         elif config.ai_provider == "openai":
             raw = _call_openai_like(
                 "https://api.openai.com/v1", system_prompt, user_prompt, config
@@ -314,14 +548,16 @@ def summarize_articles(
         digest.setdefault("executive_summary", "")
         digest.setdefault("top_stories", [])
         digest.setdefault("research_developments", [])
+        digest.setdefault("open_source_models", [])
         digest.setdefault("quick_briefs", [])
         digest["ai_used"] = True
         logger.info(
-            "Sintesi AI completata (%s / %s): %d top stories, %d ricerca, %d in breve",
+            "Sintesi AI completata (%s / %s): %d top stories, %d ricerca, %d modelli open source, %d in breve",
             config.ai_provider,
             config.ai_model,
             len(digest["top_stories"]),
             len(digest["research_developments"]),
+            len(digest["open_source_models"]),
             len(digest["quick_briefs"]),
         )
         return digest

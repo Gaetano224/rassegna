@@ -61,7 +61,9 @@ def render_email(
     executive_summary = digest.get("executive_summary") or ""
     top_stories = digest.get("top_stories") or []
     research_developments = digest.get("research_developments") or []
+    open_source_models = digest.get("open_source_models") or []
     quick_briefs = digest.get("quick_briefs") or []
+    ai_used = bool(digest.get("ai_used", True))
 
     subject = f"Rassegna Stampa · {date_label} — {headline[:70]}"
 
@@ -145,6 +147,62 @@ def render_email(
         else ""
     )
 
+    oss_cards_html: list[str] = []
+    for model in open_source_models:
+        org = html.escape(str(model.get("organization") or "Open Source"))
+        name = html.escape(str(model.get("name") or ""))
+        details = html.escape(str(model.get("details") or ""))
+        summary = html.escape(str(model.get("summary") or ""))
+
+        sources_links = []
+        for src in model.get("sources") or []:
+            src_name = html.escape(str(src.get("name") or "Fonte"))
+            src_url = html.escape(str(src.get("url") or "#"), quote=True)
+            sources_links.append(
+                f'<a href="{src_url}" style="color:#059669;text-decoration:none;font-weight:500;">{src_name} ↗</a>'
+            )
+        sources_row = (
+            f'<div style="margin-top:8px;font-size:12px;color:#64748b;">Fonti: {" · ".join(sources_links)}</div>'
+            if sources_links
+            else ""
+        )
+        details_row = (
+            f'<p style="margin:6px 0 8px 0;font-size:12px;line-height:1.45;color:#065f46;background:#ecfdf5;padding:6px 10px;border-radius:6px;"><strong>Specifiche:</strong> {details}</p>'
+            if details
+            else ""
+        )
+
+        oss_cards_html.append(
+            f"""
+            <div style="background:#ffffff;border:1px solid #a7f3d0;border-radius:8px;padding:16px;margin-bottom:12px;">
+              <span style="display:inline-block;background:#d1fae5;color:#065f46;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding:3px 9px;border-radius:999px;margin-bottom:8px;">{org}</span>
+              <h3 style="margin:2px 0 6px 0;font-size:16px;line-height:1.35;color:#064e3b;">{name}</h3>
+              {details_row}
+              <p style="margin:0;font-size:14px;line-height:1.6;color:#334155;">{summary}</p>
+              {sources_row}
+            </div>
+            """
+        )
+
+    if oss_cards_html:
+        open_source_section = f"""
+        <div style="margin-top:28px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:20px;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;color:#059669;margin-bottom:4px;">Open Weights &amp; AI Locale</div>
+          <h2 style="margin:0 0 14px 0;font-size:19px;color:#064e3b;">Nuovi Modelli Open Source</h2>
+          {"".join(oss_cards_html)}
+        </div>
+        """
+    elif ai_used:
+        open_source_section = """
+        <div style="margin-top:28px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:18px 20px;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;color:#059669;margin-bottom:4px;">Open Weights &amp; AI Locale</div>
+          <h2 style="margin:0 0 8px 0;font-size:19px;color:#064e3b;">Nuovi Modelli Open Source</h2>
+          <p style="margin:0;font-size:14px;line-height:1.5;color:#047857;">Nessun nuovo rilascio di modelli open source rilevato nelle fonti delle ultime 24 ore.</p>
+        </div>
+        """
+    else:
+        open_source_section = ""
+
     quick_briefs_html: list[str] = []
     for brief in quick_briefs:
         cat = html.escape(str(brief.get("category") or "Altro"))
@@ -198,6 +256,7 @@ def render_email(
 
       {"".join(top_stories_html)}
       {research_section}
+      {open_source_section}
       {briefs_section}
     </div>
 
@@ -238,6 +297,26 @@ def render_email(
                 text_lines.append(f"  Perché conta: {item.get('why_it_matters')}")
             for src in item.get("sources") or []:
                 text_lines.append(f"  - {src.get('name', 'Fonte')}: {src.get('url', '')}")
+            text_lines.append("")
+
+    if open_source_models or ai_used:
+        text_lines.append("NUOVI MODELLI OPEN SOURCE")
+        text_lines.append("-" * 40)
+        if open_source_models:
+            for model in open_source_models:
+                text_lines.append(
+                    f"[{model.get('organization', 'Open Source')}] {model.get('name', '')}"
+                )
+                if model.get("details"):
+                    text_lines.append(f"  Specifiche: {model.get('details')}")
+                text_lines.append(model.get("summary", ""))
+                for src in model.get("sources") or []:
+                    text_lines.append(f"  - {src.get('name', 'Fonte')}: {src.get('url', '')}")
+                text_lines.append("")
+        else:
+            text_lines.append(
+                "Nessun nuovo rilascio di modelli open source rilevato nelle fonti delle ultime 24 ore."
+            )
             text_lines.append("")
 
     if quick_briefs:

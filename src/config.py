@@ -12,7 +12,26 @@ DEFAULT_MODELS: dict[str, str] = {
     "openai": "gpt-4o-mini",
     "anthropic": "claude-3-5-haiku-latest",
     "openai_compatible": "llama-3.3-70b-versatile",
+    "ollama": "gemma4:26b",
 }
+
+DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+DEFAULT_AI_TIMEOUT = 90
+DEFAULT_OLLAMA_TIMEOUT = 600
+DEFAULT_OLLAMA_NUM_CTX = 32768
+
+
+def _parse_optional_bool(raw: str | None) -> bool | None:
+    if raw is None:
+        return None
+    val = raw.strip().lower()
+    if not val:
+        return None
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"Valore booleano non valido: {raw!r} (usa true o false)")
 
 
 @dataclass(frozen=True)
@@ -30,6 +49,10 @@ class Config:
     ai_api_key: str
     ai_model: str
     ai_base_url: str
+    ai_timeout: int
+    ollama_num_ctx: int
+    ollama_think: bool | None
+    ollama_keep_alive: str
     lookback_hours: int
     max_items_per_source: int
     digest_language: str
@@ -43,6 +66,14 @@ def load_config(links_file_override: str | None = None) -> Config:
     ai_model = (os.getenv("AI_MODEL") or "").strip() or DEFAULT_MODELS.get(
         ai_provider, ""
     )
+    ai_base_url = (os.getenv("AI_BASE_URL") or "").strip().rstrip("/")
+    if ai_provider == "ollama" and not ai_base_url:
+        ai_base_url = DEFAULT_OLLAMA_BASE_URL
+
+    default_timeout = (
+        DEFAULT_OLLAMA_TIMEOUT if ai_provider == "ollama" else DEFAULT_AI_TIMEOUT
+    )
+    ai_timeout = int(os.getenv("AI_TIMEOUT") or str(default_timeout))
 
     raw_recipients = os.getenv("EMAIL_TO") or os.getenv("GMAIL_USER") or ""
     email_to = [addr.strip() for addr in raw_recipients.split(",") if addr.strip()]
@@ -58,7 +89,13 @@ def load_config(links_file_override: str | None = None) -> Config:
         ai_provider=ai_provider,
         ai_api_key=(os.getenv("AI_API_KEY") or "").strip(),
         ai_model=ai_model,
-        ai_base_url=(os.getenv("AI_BASE_URL") or "").strip().rstrip("/"),
+        ai_base_url=ai_base_url,
+        ai_timeout=ai_timeout,
+        ollama_num_ctx=int(
+            os.getenv("OLLAMA_NUM_CTX") or str(DEFAULT_OLLAMA_NUM_CTX)
+        ),
+        ollama_think=_parse_optional_bool(os.getenv("OLLAMA_THINK")),
+        ollama_keep_alive=(os.getenv("OLLAMA_KEEP_ALIVE") or "").strip(),
         lookback_hours=int(os.getenv("LOOKBACK_HOURS") or "24"),
         max_items_per_source=int(os.getenv("MAX_ITEMS_PER_SOURCE") or "15"),
         digest_language=(os.getenv("DIGEST_LANGUAGE") or "Italiano").strip(),

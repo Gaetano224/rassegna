@@ -8,7 +8,7 @@ Sistema automatico che ogni mattina raccoglie le notizie delle **ultime 24 ore**
 
 - [`links.txt`](links.txt) — **Il file con i tuoi link** (un URL per riga, opzionalmente divisi in `[Categorie]`).
 - [`src/scraper.py`](src/scraper.py) — Scarica le fonti: supporta feed RSS/Atom, rileva automaticamente i feed RSS dalle normali pagine web e, se non ci sono, fa scraping dell'HTML filtrando le ultime 24 ore.
-- [`src/summarizer.py`](src/summarizer.py) — Seleziona e riassume gli eventi più rilevanti usando il provider AI che preferisci (`gemini`, `openai`, `anthropic`, `openai_compatible` come Groq/OpenRouter/DeepSeek, oppure `none` senza AI).
+- [`src/summarizer.py`](src/summarizer.py) — Seleziona e riassume gli eventi più rilevanti usando il provider AI che preferisci (`ollama` in locale, `gemini`, `openai`, `anthropic`, `openai_compatible` come Groq/OpenRouter/DeepSeek, oppure `none` senza AI).
 - [`src/mailer.py`](src/mailer.py) — Compone l'email HTML + testo semplice e la invia tramite Gmail SMTP.
 - [`.github/workflows/daily_digest.yml`](.github/workflows/daily_digest.yml) — Pianificazione automatica ogni mattina su GitHub Actions + avvio manuale.
 
@@ -81,11 +81,33 @@ Modifica la riga `cron` in [`.github/workflows/daily_digest.yml`](.github/workfl
 
 ---
 
-## Test in locale (opzionale, se hai Python 3.11+)
+## Esecuzione in locale con Ollama (es. `gemma4:26b`)
+
+Per eseguire tutto in locale senza API cloud, usando Ollama e il modello `gemma4:26b`:
+
 ```bash
-pip install -r requirements.txt
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 cp .env.example .env
-# compila .env, poi genera un'anteprima HTML senza inviare mail:
-python -m src.main --dry-run
+# Compila GMAIL_USER, GMAIL_APP_PASSWORD, EMAIL_TO in .env
+# (AI_PROVIDER=ollama e AI_MODEL=gemma4:26b sono già impostati)
 ```
-L'anteprima verrà salvata in `output/preview.html`.
+
+Test senza inviare email (genera `output/preview.html`):
+```bash
+./scripts/run_local.sh --dry-run
+```
+
+Invio reale manuale:
+```bash
+./scripts/run_local.sh
+```
+
+### Pianificazione automatica giornaliera (systemd user timer)
+I comandi utili per gestire il timer locale (`rassegna.timer`, impostato alle 07:00 ora locale con `Persistent=true`):
+```bash
+systemctl --user status rassegna.timer
+systemctl --user list-timers rassegna.timer
+systemctl --user start rassegna.service          # avvio manuale immediato
+journalctl --user -u rassegna.service -n 100     # visualizza i log
+```
