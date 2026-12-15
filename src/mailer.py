@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import smtplib
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
@@ -45,6 +46,19 @@ def _format_italian_date(dt: datetime) -> str:
     return f"{day_name} {dt.day} {month_name} {dt.year}"
 
 
+SUBJECT_MAX = 78  # oltre, i client di posta troncano l'oggetto
+
+
+def _fit_subject(prefix: str, headline: str) -> str:
+    """Oggetto entro SUBJECT_MAX caratteri: il titolo si accorcia a fine parola con «…», mai a metà."""
+    headline = " ".join(headline.split())
+    room = SUBJECT_MAX - len(prefix)
+    if len(headline) <= room:
+        return prefix + headline
+    cut = headline[: max(room - 1, 0)].rsplit(" ", 1)[0].rstrip(" ,;:.-–—")
+    return prefix + cut + "…"
+
+
 def render_email(
     digest: dict[str, Any],
     total_articles: int,
@@ -65,7 +79,17 @@ def render_email(
     quick_briefs = digest.get("quick_briefs") or []
     ai_used = bool(digest.get("ai_used", True))
 
-    subject = f"Rassegna Stampa · {date_label} — {headline[:70]}"
+    # Link per modificare o cancellare l'iscrizione (opzionale: solo se DIGEST_MANAGE_URL è impostato).
+    manage_url = (os.getenv("DIGEST_MANAGE_URL") or "").strip()
+    manage_html = (
+        f'<p style="margin:8px 0 0 0;">Per cambiare orario, ambiti o cancellare l\'iscrizione: '
+        f'<a href="{html.escape(manage_url, quote=True)}" style="color:#2563eb;">{html.escape(manage_url)}</a> '
+        f'(raggiungibile solo dalla rete Tailscale).</p>'
+        if manage_url
+        else ""
+    )
+
+    subject = _fit_subject(f"Rassegna Stampa · {date_label} — ", headline)
 
     # --- HTML ---
     top_stories_html: list[str] = []
@@ -192,7 +216,7 @@ def render_email(
           {"".join(oss_cards_html)}
         </div>
         """
-    elif ai_used:
+    elif ai_used and not digest.get("hide_open_source"):
         open_source_section = """
         <div style="margin-top:28px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:18px 20px;">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;color:#059669;margin-bottom:4px;">Open Weights &amp; AI Locale</div>
@@ -263,6 +287,7 @@ def render_email(
     <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 32px;font-size:12px;color:#64748b;">
       <p style="margin:0;">Analizzati <strong>{total_articles}</strong> articoli da <strong>{total_sources}</strong> fonti configurate in <code>links.txt</code>.</p>
       {failed_note}
+      {manage_html}
     </div>
   </div>
 </body>
@@ -299,7 +324,7 @@ def render_email(
                 text_lines.append(f"  - {src.get('name', 'Fonte')}: {src.get('url', '')}")
             text_lines.append("")
 
-    if open_source_models or ai_used:
+    if open_source_models or (ai_used and not digest.get("hide_open_source")):
         text_lines.append("NUOVI MODELLI OPEN SOURCE")
         text_lines.append("-" * 40)
         if open_source_models:
@@ -328,6 +353,8 @@ def render_email(
                 f"{brief.get('summary', '')} ({brief.get('url', '')})"
             )
 
+    if manage_url:
+        text_lines += ["", f"Per cambiare orario, ambiti o cancellare l'iscrizione (solo da rete Tailscale): {manage_url}"]
     text_body = "\n".join(text_lines)
     return subject, html_body, text_body
 
@@ -337,7 +364,8 @@ def send_gmail(
     subject: str,
     html_body: str,
     text_body: str,
-) -> None:
+) -> dict[str, tuple[int, bytes]]:
+    """Invia la mail. Restituisce i destinatari rifiutati dal server ({} se nessuno): se li rifiuta TUTTI, smtplib solleva un'eccezione."""
     if not config.gmail_user or not config.gmail_app_password:
         raise ValueError(
             "GMAIL_USER e GMAIL_APP_PASSWORD sono obbligatori per inviare la mail."
@@ -358,6 +386,9 @@ def send_gmail(
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
         server.login(config.gmail_user, app_password)
-        server.sendmail(config.gmail_user, config.email_to, msg.as_string())
+        refused = server.sendmail(config.gmail_user, config.email_to, msg.as_string())
 
-    logger.info("Email inviata con successo a: %s", ", ".join(config.email_to))
+    if refused:
+        logger.warning("Destinatari rifiutati dal server: %s", ", ".join(refused))
+    logger.info("Email inviata a: %s", ", ".join(a for a in config.email_to if a not in refused))
+    return refused

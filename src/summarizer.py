@@ -8,6 +8,7 @@ from typing import Any
 
 import requests
 
+from src.subscribers import AMBITI_NEWS, AMBITI_RICERCA
 from src.config import Config
 from src.scraper import Article
 
@@ -174,7 +175,8 @@ def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
         "metti i rilasci di nuovi modelli AI open source / open weights (LLM, visione, audio, video, coding, OCR, embedding, "
         "checkpoint pubblici su Hugging Face, GitHub o Ollama) nella sezione dedicata 'open_source_models'; "
         "metti paper, benchmark, architetture, robotica, scoperte scientifiche e modelli proprietari nella sezione 'research_developments'.\n"
-        "5. Rispondi ESCLUSIVAMENTE con un oggetto JSON valido (senza testo prima o dopo)."
+        "5. Per i campi 'category' e 'topic' usa ESCLUSIVAMENTE uno dei valori elencati nello schema (copiato identico); se nessuno si adatta usa 'Altro'.\n"
+        "6. Rispondi ESCLUSIVAMENTE con un oggetto JSON valido (senza testo prima o dopo)."
     )
 
     articles_text = _build_articles_payload(articles)
@@ -187,7 +189,7 @@ def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
         '  "top_stories": [\n'
         "    {\n"
         '      "title": "Titolo chiaro e diretto in italiano",\n'
-        '      "category": "Categoria in italiano (es. USA & Global, Europa, Italia, Asia, Mercato & Industria)",\n'
+        f'      "category": "UNA sola tra: {", ".join(AMBITI_NEWS)}, Altro",\n'
         '      "summary": "Riassunto in italiano di 2-4 frasi con i fatti chiave e perché è rilevante.",\n'
         '      "sources": [{"name": "Nome fonte", "url": "https://..."}]\n'
         "    }\n"
@@ -195,7 +197,7 @@ def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
         '  "research_developments": [\n'
         "    {\n"
         '      "title": "Titolo in italiano del nuovo sviluppo di ricerca",\n'
-        '      "topic": "Ambito specifico (es. Nuovi Modelli, Ragionamento, Robotica, Scienza & Biotech, Sicurezza AI, Hardware)",\n'
+        f'      "topic": "UNO solo tra: {", ".join(AMBITI_RICERCA)}, Altro",\n'
         '      "summary": "Spiegazione chiara in italiano di 2-4 frasi su cosa è stato scoperto, rilasciato o dimostrato.",\n'
         '      "why_it_matters": "Una frase concisa sul perché questo avanzamento è significativo per il settore.",\n'
         '      "sources": [{"name": "Nome fonte", "url": "https://..."}]\n'
@@ -213,7 +215,7 @@ def _build_prompt(articles: list[Article], config: Config) -> tuple[str, str]:
         '  "quick_briefs": [\n'
         "    {\n"
         '      "title": "Notizia secondaria in italiano ma utile da sapere",\n'
-        '      "category": "Categoria in italiano",\n'
+        f'      "category": "UNA sola tra: {", ".join(AMBITI_NEWS)}, Altro",\n'
         '      "summary": "Una frase breve in italiano.",\n'
         '      "url": "https://..."\n'
         "    }\n"
