@@ -340,39 +340,13 @@ def _normalize_ollama_base_url(base_url: str) -> str:
     return clean or "http://127.0.0.1:11434"
 
 
-def _call_ollama(system_prompt: str, user_prompt: str, config: Config) -> str:
-    base_url = _normalize_ollama_base_url(config.ai_base_url)
-    url = f"{base_url}/api/chat"
-    headers = {"Content-Type": "application/json"}
-    if config.ai_api_key:
-        headers["Authorization"] = f"Bearer {config.ai_api_key}"
-
-    payload: dict[str, Any] = {
-        "model": config.ai_model,
-        "stream": False,
-        "format": DIGEST_JSON_SCHEMA,
-        "options": {
-            "temperature": 0.3,
-            "num_ctx": config.ollama_num_ctx,
-        },
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
-    if config.ollama_think is not None:
-        payload["think"] = config.ollama_think
-    if config.ollama_keep_alive:
-        payload["keep_alive"] = config.ollama_keep_alive
-
-    logger.info(
-        "Invio richiesta a Ollama (%s, modello=%s, num_ctx=%d, think=%s)...",
-        base_url,
-        config.ai_model,
-        config.ollama_num_ctx,
-        "default" if config.ollama_think is None else config.ollama_think,
-    )
-
+def _post_ollama_chat(
+    url: str,
+    base_url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    config: Config,
+) -> dict[str, Any]:
     try:
         resp = requests.post(
             url, headers=headers, json=payload, timeout=config.ai_timeout
@@ -412,8 +386,78 @@ def _call_ollama(system_prompt: str, user_prompt: str, config: Config) -> str:
     if not resp.ok:
         raise RuntimeError(f"Ollama HTTP {resp.status_code}: {resp.text[:300]}")
 
-    data = resp.json()
+    return resp.json()
+
+
+def _is_valid_json_text(raw_text: str) -> bool:
+    if not raw_text.strip():
+        return False
+    try:
+        _extract_json(raw_text)
+        return True
+    except Exception:
+        return False
+
+
+def _call_ollama(system_prompt: str, user_prompt: str, config: Config) -> str:
+    base_url = _normalize_ollama_base_url(config.ai_base_url)
+    url = f"{base_url}/api/chat"
+    headers = {"Content-Type": "application/json"}
+    if config.ai_api_key:
+        headers["Authorization"] = f"Bearer {config.ai_api_key}"
+
+    options: dict[str, Any] = {
+        "temperature": 0.3,
+        "num_ctx": config.ollama_num_ctx,
+    }
+    if config.ollama_num_predict > 0:
+        options["num_predict"] = config.ollama_num_predict
+
+    payload: dict[str, Any] = {
+        "model": config.ai_model,
+        "stream": False,
+        "format": DIGEST_JSON_SCHEMA,
+        "options": options,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    if config.ollama_think is not None:
+        payload["think"] = config.ollama_think
+    if config.ollama_keep_alive:
+        payload["keep_alive"] = config.ollama_keep_alive
+
+    logger.info(
+        "Invio richiesta a Ollama (%s, modello=%s, num_ctx=%d, num_predict=%d, think=%s)...",
+        base_url,
+        config.ai_model,
+        config.ollama_num_ctx,
+        config.ollama_num_predict,
+        "default" if config.ollama_think is None else config.ollama_think,
+    )
+
+    data = _post_ollama_chat(url, base_url, headers, payload, config)
     content = (data.get("message") or {}).get("content") or ""
+    done_reason = data.get("done_reason") or ""
+
+    # Se il ragionamento (thinking) ha esaurito il budget lasciando content vuoto o JSON troncato,
+    # riprova una volta disabilitando il thinking così il modello scrive subito il JSON completo.
+    needs_no_think_retry = (
+        not content.strip()
+        or (done_reason == "length" and not _is_valid_json_text(content))
+    )
+    if needs_no_think_retry and payload.get("think") is not False:
+        logger.warning(
+            "Risposta Ollama %s (done_reason=%s, eval=%d tok): riprovo con think=False...",
+            "vuota" if not content.strip() else "troncata",
+            done_reason or "n/d",
+            data.get("eval_count") or 0,
+        )
+        retry_payload = {**payload, "think": False}
+        data = _post_ollama_chat(url, base_url, headers, retry_payload, config)
+        content = (data.get("message") or {}).get("content") or ""
+
     if not content.strip():
         raise RuntimeError(f"Risposta Ollama vuota: {str(data)[:300]}")
 

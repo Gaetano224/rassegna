@@ -19,6 +19,7 @@ DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_AI_TIMEOUT = 90
 DEFAULT_OLLAMA_TIMEOUT = 600
 DEFAULT_OLLAMA_NUM_CTX = 32768
+DEFAULT_OLLAMA_NUM_PREDICT = 12288
 
 
 def _parse_optional_bool(raw: str | None) -> bool | None:
@@ -51,6 +52,7 @@ class Config:
     ai_base_url: str
     ai_timeout: int
     ollama_num_ctx: int
+    ollama_num_predict: int
     ollama_think: bool | None
     ollama_keep_alive: str
     lookback_hours: int
@@ -93,6 +95,9 @@ def load_config(links_file_override: str | None = None) -> Config:
         ai_timeout=ai_timeout,
         ollama_num_ctx=int(
             os.getenv("OLLAMA_NUM_CTX") or str(DEFAULT_OLLAMA_NUM_CTX)
+        ),
+        ollama_num_predict=int(
+            os.getenv("OLLAMA_NUM_PREDICT") or str(DEFAULT_OLLAMA_NUM_PREDICT)
         ),
         ollama_think=_parse_optional_bool(os.getenv("OLLAMA_THINK")),
         ollama_keep_alive=(os.getenv("OLLAMA_KEEP_ALIVE") or "").strip(),
