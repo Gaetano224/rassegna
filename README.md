@@ -111,3 +111,9 @@ systemctl --user list-timers rassegna.timer
 systemctl --user start rassegna.service          # avvio manuale immediato
 journalctl --user -u rassegna.service -n 100     # visualizza i log
 ```
+
+---
+
+## Iscritti con orario e sezioni proprie
+
+`python -m src.main --due` invia solo agli iscritti di `SUBSCRIBERS_FILE` (default `/var/tmp/rassegna/subscribers.json`) la cui ora è passata e che non hanno ancora ricevuto la mail oggi. Raccolta e sintesi si fanno una volta al giorno (cache in `output/`); ogni mail è filtrata per le sezioni e le parole chiave dell'iscritto. Va lanciato da un timer ogni 15 minuti al posto del lancio unico mattutino. Formato del file: vedi `src/subscribers.py`.
